@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+  <title>Doctor Appointment Booking</title>
+
+  <!-- Bootstrap 5 -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <!-- Bootstrap Icons -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet"/>
+  <!-- Vue 3 & Vue Router -->
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <script src="https://unpkg.com/vue-router@4"></script>
+
+  <style>
+    body { background: var(--bs-body-bg); }
+    .doctor-card img { height: 160px; object-fit: cover; }
+    .slot-pill { cursor: default; }
+    .pointer { cursor: pointer; }
+  </style>
+</head>
+<body>
+<div id="app"></div>
+
+<!-- Bootstrap JS -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+
+<script>
+const { createApp, reactive, ref, computed, watch, onMounted } = Vue;
+const { createRouter, createWebHashHistory, useRoute, useRouter } = VueRouter;
+
+/* -------------------- Simple Store with Persistence -------------------- */
+const persisted = {
+  load(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
+  save(key, value){ localStorage.setItem(key, JSON.stringify(value)); }
+};
+
+const store = reactive({
+  theme: persisted.load('theme', 'light'),               // 'light' | 'dark'
+  doctors: [],                                           // loaded onMounted
+  appointments: persisted.load('appointments', []),      // [{id, doctorId, doctorName, patientName, phone, email, date, time, specialty}]
+  doctorSession: persisted.load('doctorSession', null),  // {doctorId, name} | null
+});
+
+/* Seed doctors (mock data) */
+function seedDoctors(){
+  return [
+    {
+      id: 1,
+      name: "Dr. Sarah Ahmed",
+      specialty: "Dentist",
+      location: "Cairo",
+      photo: "https://images.unsplash.com/photo-1604881991720-f91add269bed?q=80&w=1200&auto=format&fit=crop",
+      slots: ["09:00","09:30","10:00","11:00","12:00","14:00","15:00"]
+    },
+    {
+      id: 2,
+      name: "Dr. Omar Khaled",
+      specialty: "Cardiologist",
+      location: "Giza",
+      photo: "https://images.unsplash.com/photo-1550831107-1553da8c8464?q=80&w=1200&auto=format&fit=crop",
+      slots: ["10:00","10:30","11:30","12:30","13:00","16:00"]
+    },
+    {
+      id: 3,
+      name: "Dr. Huda Ali",
+      specialty: "Dermatologist",
+      location: "Alexandria",
+      photo: "https://images.unsplash.com/photo-1550831106-098654b6e1cf?q=80&w=1200&auto=format&fit=crop",
+      slots: ["09:15","09:45","10:15","11:45","12:15","13:45","15:15"]
+    },
+    {
+      id: 4,
+      name: "Dr. Mostafa Nabil",
+      specialty: "Neurologist",
+      location: "Cairo",
+      photo: "https://images.unsplash.com/photo-1600962815705-46d4fd1c1c99?q=80&w=1200&auto=format&fit=crop",
+      slots: ["09:00","10:00","12:00","13:00","15:00","16:00"]
+    },
+    {
+      id: 5,
+      name: "Dr. Mariam Samir",
+      specialty: "Pediatrician",
+      location: "Giza",
+      photo: "https://images.unsplash.com/photo-1580281657527-47d4d1cf0d3f?q=80&w=1200&auto=format&fit=crop",
+      slots: ["08:30","09:00","09:30","11:00","12:30","14:30"]
+    },
+    {
+      id: 6,
+      name: "Dr. Youssef Adel",
+      specialty: "Orthopedic",
+      location: "Alexandria",
+      photo: "https://images.unsplash.com/photo-1580281658347-eba0e2ab7b43?q=80&w=1200&auto=format&fit=crop",
+      slots: ["10:00","10:30","11:30","12:30","14:00","16:30"]
+    },
+  ];
+}
+
+/* Helpers */
+function nextDays(num=14){
+  const arr=[];
+  const today = new Date(); today.setHours(0,0,0,0);
+  for(let i=0;i<num;i++){
+    const d = new Date(today); d.setDate(today.getDate()+i);
+    const iso = d.toISOString().slice(0,10);
+    arr.push({label: d.toLocaleDateString(), value: iso});
+  }
+  return arr;
+}
+function genId(){ return Math.floor(Math.random()*1e9); }
+
+/* -------------------- Components / Views -------------------- */
+
+// Navbar with theme toggle and cart-like badge = appointments count
+const NavBar = {
+  setup(){
+    const router = useRouter();
+    const totalAppointments = computed(()=> store.appointments.length);
+    const theme = ref(store.theme);
+    watch(theme, (val)=>{
+      document.documentElement.setAttribute('data-bs-theme', val);
+      store.theme = val;
+      persisted.save('theme', val);
+    }, {immediate:true});
+    const logout = ()=> {
+      store.doctorSession = null;
+      persisted.save('doctorSession', null);
+      router.push('/doctor-login');
+    };
+    return { totalAppointments, theme, store, logout };
+  },
+  template: `
+  <nav class="navbar navbar-expand-lg bg-body-tertiary border-bottom sticky-top">
+    <div class="container">
+      <router-link class="navbar-brand fw-semibold" to="/"><i class="bi bi-hospital me-1"></i> DocBook</router-link>
+      <button class="navbar-toggler" data-bs-toggle="collapse" data-bs-target="#nav"><span class="navbar-toggler-icon"></span></button>
+      <div id="nav" class="collapse navbar-collapse">
+        <ul class="navbar-nav me-auto mb-2 mb-lg-0">
+          <li class="nav-item"><router-link class="nav-link" to="/">Home</router-link></li>
+          <li class="nav-item"><router-link class="nav-link" to="/doctors">Doctors</router-link></li>
+          <li class="nav-item"><router-link class="nav-link" to="/appointments">My Appointments</router-link></li>
+          <li class="nav-item"><router-link class="nav-link" to="/contact">Contact</router-link></li>
+          <li class="nav-item dropdown">
+            <a class="nav-link dropdown-toggle" data-bs-toggle="dropdown" role="button">Doctor</a>
+            <ul class="dropdown-menu">
+              <li><router-link class="dropdown-item" to="/doctor-login">Login</router-link></li>
+              <li><router-link class="dropdown-item" to="/doctor-dashboard">Dashboard</router-link></li>
+              <li><hr class="dropdown-divider"></li>
+              <li><button class="dropdown-item" @click="logout" :disabled="!store.doctorSession">Logout</button></li>
+            </ul>
+          </li>
+        </ul>
+
+        <div class="d-flex align-items-center gap-3">
+          <router-link to="/appointments" class="btn btn-outline-primary position-relative">
+            <i class="bi bi-calendar2-check"></i>
+            <span class="ms-1">Appointments</span>
+            <span v-if="totalAppointments>0" class="position-absolute top-0 start-100 translate-middle badge rounded-pill text-bg-danger">
+              {{ totalAppointments }}
+            </span>
+          </router-link>
+
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" id="themeSwitch" v-model="theme" true-value="dark" false-value="light">
+            <label class="form-check-label" for="themeSwitch"><i class="bi" :class="theme==='dark' ? 'bi-moon-stars' : 'bi-sun'"></i></label>
+          </div>
+        </div>
+      </div>
+    </div>
+  </nav>
+  `
+};
+
+const Home = {
+  template: `
+  <div class="container py-4">
+    <div class="p-5 rounded-4 text-bg-primary mb-4">
+      <h1 class="fw-bold">Find & Book Your Doctor</h1>
+      <p class="lead mb-0">Search by specialty, pick a time, and confirm in seconds.</p>
+    </div>
+
+    <div class="row g-4">
+      <div class="col-md-4">
+        <div class="card h-100">
+          <div class="card-body text-center">
+            <i class="bi bi-search display-5 text-primary"></i>
+            <h5 class="mt-3">Search Doctors</h5>
+            <p class="text-muted">Find the right specialist by name, city, or specialty.</p>
+          </div>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="card h-100">
+          <div class="card-body text-center">
+            <i class="bi bi-calendar2-plus display-5 text-primary"></i>
+            <h5 class="mt-3">Book Instantly</h5>
+            <p class="text-muted">Choose a suitable date & time from available slots.</p>
+          </div>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="card h-100">
+          <div class="card-body text-center">
+            <i class="bi bi-bell display-5 text-primary"></i>
+            <h5 class="mt-3">Get Reminders</h5>
+            <p class="text-muted">We’ll remind you before your appointment starts.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  `
+};
+
+const Doctors = {
+  setup(){
+    const q = ref('');
+    const specialty = ref('All');
+    const page = ref(1);
+    const pageSize = ref(6);
+
+    const specialties = computed(()=> ['All', ...Array.from(new Set(store.doctors.map(d=>d.specialty)))]);
+    const filtered = computed(()=>{
+      const term = q.value.trim().toLowerCase();
+      return store.doctors.filter(d=>{
+        const inSpec = specialty.value==='All' || d.specialty===specialty.value;
+        const inText = !term || d.name.toLowerCase().includes(term) || d.specialty.toLowerCase().includes(term) || d.location.toLowerCase().includes(term);
+        return inSpec && inText;
+      });
+    });
+    const totalPages = computed(()=> Math.max(1, Math.ceil(filtered.value.length / pageSize.value)));
+    watch([q, specialty], ()=>{ page.value = 1; });
+
+    const paged = computed(()=>{
+      const start = (page.value-1)*pageSize.value;
+      return filtered.value.slice(start, start+pageSize.value);
+    });
+
+    return { q, specialty, specialties, filtered, paged, page, totalPages, pageSize };
+  },
+  template: `
+  <div class="container py-4">
+    <div class="row g-3 align-items-end mb-3">
+      <div class="col-lg-5">
+        <label class="form-label">Search</label>
+        <div class="input-group">
+          <span class="input-group-text"><i class="bi bi-search"></i></span>
+          <input class="form-control" v-model="q" placeholder="Search by name, city, or specialty"/>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <label class="form-label">Specialty</label>
+        <select class="form-select" v-model="specialty">
+          <option v-for="s in specialties" :key="s" :value="s">{{ s }}</option>
+        </select>
+      </div>
+      <div class="col-lg-3">
+        <label class="form-label">Per Page</label>
+        <select class="form-select" v-model.number="pageSize">
+          <option :value="6">6</option>
+          <option :value="9">9</option>
+          <option :value="12">12</option>
+        </select>
+      </div>
+    </div>
+
+    <div v-if="filtered.length===0" class="alert alert-info"><i class="bi bi-info-circle me-2"></i>No doctors found.</div>
+
+    <div class="row g-3">
+      <div class="col-md-6 col-lg-4" v-for="d in paged" :key="d.id">
+        <div class="card h-100 doctor-card">
+          <img :src="d.photo" class="card-img-top" :alt="d.name">
+          <div class="card-body d-flex flex-column">
+            <h5 class="card-title mb-0">{{ d.name }}</h5>
+            <small class="text-muted">{{ d.specialty }} • {{ d.location }}</small>
+            <div class="mt-2">
+              <span class="badge text-bg-primary me-1 slot-pill" v-for="t in d.slots.slice(0,3)" :key="t">{{ t }}</span>
+              <span v-if="d.slots.length>3" class="badge text-bg-secondary">+{{ d.slots.length-3 }} more</span>
+            </div>
+            <router-link :to="'/book/'+d.id" class="btn btn-primary mt-auto"><i class="bi bi-calendar-plus me-1"></i>Book Appointment</router-link>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <nav class="mt-4 d-flex justify-content-center" v-if="totalPages>1">
+      <ul class="pagination">
+        <li class="page-item" :class="{disabled: page===1}">
+          <button class="page-link" @click="page=Math.max(1,page-1)">Prev</button>
+        </li>
+        <li class="page-item" v-for="p in totalPages" :key="p" :class="{active: p===page}">
+          <button class="page-link" @click="page=p">{{ p }}</button>
+        </li>
+        <li class="page-item" :class="{disabled: page===totalPages}">
+          <button class="page-link" @click="page=Math.min(totalPages,page+1)">Next</button>
+        </li>
+      </ul>
+    </nav>
+  </div>
+  `
+};
+
+const Book = {
+  setup(){
+    const route = useRoute();
+    const router = useRouter();
+    const doctorId = Number(route.params.id);
+    const doctor = computed(()=> store.doctors.find(d=> d.id===doctorId));
+
+    const days = nextDays(14);
+    const form = reactive({
+      patientName: '', phone: '', email: '',
+      date: days[0]?.value ?? '', time: ''
+    });
+
+    const errors = reactive({});
+
+    watch(()=>form.date, () => { form.time = ''; });
+
+    const availableTimes = computed(()=>{
+      if(!doctor.value) return [];
+      // In this simple mock, all slots are available for each future date
+      // But we can exclude already booked for same doctor+date
+      const taken = new Set(
+        store.appointments
+          .filter(a=> a.doctorId===doctorId && a.date===form.date)
+          .map(a=> a.time)
+      );
+      return doctor.value.slots.filter(t=> !taken.has(t));
+    });
+
+    function validate(){
+      errors.patientName = form.patientName ? '' : 'Required';
+      errors.phone = form.phone ? '' : 'Required';
+      errors.email = /^\S+@\S+\.\S+$/.test(form.email) ? '' : 'Valid email required';
+      errors.date = form.date ? '' : 'Required';
+      errors.time = form.time ? '' : 'Required';
+      return !errors.patientName && !errors.phone && !errors.email && !errors.date && !errors.time;
+    }
+
+    function submit(){
+      if(!validate()) return;
+      const appt = {
+        id: genId(),
+        doctorId,
+        doctorName: doctor.value.name,
+        specialty: doctor.value.specialty,
+        patientName: form.patientName,
+        phone: form.phone,
+        email: form.email,
+        date: form.date,
+        time: form.time
+      };
+      store.appointments.push(appt);
+      persisted.save('appointments', store.appointments);
+      alert('Appointment confirmed!');
+
+      router.push('/appointments');
+    }
+
+    // Simple reminder: schedule a browser alert 1 minute before appointment (if in future)
+    function setReminder(){
+      if(!form.date || !form.time){ alert('Choose date/time first'); return; }
+      const dt = new Date(form.date + 'T' + form.time + ':00');
+      const remindAt = new Date(dt.getTime() - 60*1000);
+      const now = new Date();
+      const ms = remindAt - now;
+      if(ms <= 0){ alert('Appointment is too soon for a reminder.'); return; }
+      setTimeout(()=> alert(`Reminder: Appointment with ${doctor.value.name} at ${form.time}`), ms);
+      alert('Reminder set (1 min before). Keep this tab open.');
+    }
+
+    return { doctor, days, form, errors, availableTimes, submit, setReminder };
+  },
+  template: `
+  <div class="container py-4" v-if="doctor">
+    <div class="row g-4">
+      <div class="col-lg-4">
+        <div class="card h-100">
+          <img :src="doctor.photo" class="card-img-top" :alt="doctor.name">
+          <div class="card-body">
+            <h5 class="card-title mb-0">{{ doctor.name }}</h5>
+            <small class="text-muted">{{ doctor.specialty }} • {{ doctor.location }}</small>
+            <div class="mt-2">
+              <span class="badge text-bg-primary me-1" v-for="t in doctor.slots.slice(0,4)" :key="t">{{ t }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-8">
+        <div class="card">
+          <div class="card-body">
+            <h4 class="mb-3"><i class="bi bi-calendar2-plus me-2"></i>Book Appointment</h4>
+            <form @submit.prevent="submit" novalidate class="row g-3">
+              <div class="col-md-6">
+                <label class="form-label">Patient Name</label>
+                <input class="form-control" v-model="form.patientName">
+                <div class="text-danger" v-if="errors.patientName">{{ errors.patientName }}</div>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label">Phone</label>
+                <input class="form-control" v-model="form.phone">
+                <div class="text-danger" v-if="errors.phone">{{ errors.phone }}</div>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label">Email</label>
+                <input class="form-control" v-model="form.email">
+                <div class="text-danger" v-if="errors.email">{{ errors.email }}</div>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label">Date</label>
+                <select class="form-select" v-model="form.date">
+                  <option v-for="d in days" :value="d.value" :key="d.value">{{ d.label }}</option>
+                </select>
+                <div class="text-danger" v-if="errors.date">{{ errors.date }}</div>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label">Time</label>
+                <select class="form-select" v-model="form.time">
+                  <option disabled value="">-- Select time --</option>
+                  <option v-for="t in availableTimes" :key="t" :value="t">{{ t }}</option>
+                </select>
+                <div class="text-danger" v-if="errors.time">{{ errors.time }}</div>
+              </div>
+              <div class="col-12 d-flex gap-2">
+                <button class="btn btn-primary" type="submit"><i class="bi bi-check2-circle me-1"></i>Confirm</button>
+                <button class="btn btn-outline-secondary" type="button" @click="setReminder"><i class="bi bi-bell me-1"></i>Set Reminder</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div v-else class="container py-5">
+    <div class="alert alert-warning">Doctor not found.</div>
+  </div>
+  `
+};
+
+const MyAppointments = {
+  setup(){
+    const items = computed(()=> store.appointments.slice().sort((a,b)=>{
+      const A = new Date(a.date+'T'+a.time), B = new Date(b.date+'T'+b.time);
+      return A - B;
+    }));
+    function cancelAppt(id){
+      const idx = store.appointments.findIndex(a=>a.id===id);
+      if(idx>-1){
+        if(confirm('Cancel this appointment?')){
+          store.appointments.splice(idx,1);
+          persisted.save('appointments', store.appointments);
+        }
+      }
+    }
+    return { items, cancelAppt };
+  },
+  template: `
+  <div class="container py-4">
+    <h3 class="mb-3"><i class="bi bi-calendar2-check me-2"></i>My Appointments</h3>
+    <div v-if="items.length===0" class="alert alert-info">No appointments yet.</div>
+
+    <div class="list-group" v-else>
+      <div class="list-group-item d-flex justify-content-between align-items-center" v-for="a in items" :key="a.id">
+        <div>
+          <div class="fw-semibold">{{ a.doctorName }} <span class="text-muted">• {{ a.specialty }}</span></div>
+          <div class="small text-muted"><i class="bi bi-clock me-1"></i>{{ a.date }} at {{ a.time }} — <i class="bi bi-person me-1"></i>{{ a.patientName }}</div>
+        </div>
+        <button class="btn btn-outline-danger btn-sm" @click="cancelAppt(a.id)"><i class="bi bi-x-circle me-1"></i>Cancel</button>
+      </div>
+    </div>
+  </div>
+  `
+};
+
+const Contact = {
+  setup(){
+    const form = reactive({ name:'', email:'', message:'' });
+    const submitted = ref(false);
+    const errors = reactive({});
+    function validate(){
+      errors.name = form.name ? '' : 'Required';
+      errors.email = /^\S+@\S+\.\S+$/.test(form.email) ? '' : 'Valid email required';
+      errors.message = form.message ? '' : 'Required';
+      return !errors.name && !errors.email && !errors.message;
+    }
+    function submit(){
+      submitted.value = true;
+      if(!validate()) return;
+      alert('Thank you for contacting us!');
+      form.name = form.email = form.message = '';
+      submitted.value = false;
+    }
+    return { form, errors, submitted, submit };
+  },
+  template: `
+  <div class="container py-4">
+    <h3 class="mb-3"><i class="bi bi-envelope me-2"></i>Contact</h3>
+    <form class="row g-3" @submit.prevent="submit" novalidate>
+      <div class="col-md-6">
+        <label class="form-label">Name</label>
+        <input class="form-control" v-model="form.name">
+        <div class="text-danger" v-if="submitted && errors.name">{{ errors.name }}</div>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label">Email</label>
+        <input class="form-control" v-model="form.email">
+        <div class="text-danger" v-if="submitted && errors.email">{{ errors.email }}</div>
+      </div>
+      <div class="col-12">
+        <label class="form-label">Message</label>
+        <textarea class="form-control" rows="5" v-model="form.message"></textarea>
+        <div class="text-danger" v-if="submitted && errors.message">{{ errors.message }}</div>
+      </div>
+      <div class="col-12">
+        <button class="btn btn-primary"><i class="bi bi-send me-1"></i>Send</button>
+      </div>
+    </form>
+  </div>
+  `
+};
+
+/* ---------- Doctor Side (Optional) ---------- */
+const DoctorLogin = {
+  setup(){
+    const router = useRouter();
+    const form = reactive({ email:'', password:'' });
+    const error = ref('');
+    function login(){
+      error.value = '';
+      // very basic mock auth: email matches a doctor's name token, password = 'doctor'
+      const doc = store.doctors.find(d => form.email.toLowerCase().includes(d.name.split(' ')[1].toLowerCase()));
+      if(doc && form.password === 'doctor'){
+        store.doctorSession = { doctorId: doc.id, name: doc.name };
+        persisted.save('doctorSession', store.doctorSession);
+        router.push('/doctor-dashboard');
+      } else {
+        error.value = 'Invalid credentials (hint: use last name & password "doctor")';
+      }
+    }
+    return { form, error, store, login };
+  },
+  template: `
+  <div class="container py-4" style="max-width:560px">
+    <h3 class="mb-3"><i class="bi bi-person-badge me-2"></i>Doctor Login</h3>
+    <div class="card">
+      <div class="card-body">
+        <div class="mb-3">
+          <label class="form-label">Email (hint: use doctor's last name)</label>
+          <input class="form-control" v-model="form.email" placeholder="e.g. khaled@clinic.com">
+        </div>
+        <div class="mb-3">
+          <label class="form-label">Password (doctor)</label>
+          <input type="password" class="form-control" v-model="form.password" placeholder="doctor">
+        </div>
+        <div class="text-danger mb-2" v-if="error">{{ error }}</div>
+        <button class="btn btn-primary w-100" @click="login">Login</button>
+      </div>
+    </div>
+    <div class="small text-muted mt-2">Demo tip: try last name from listed doctors, password <code>doctor</code>.</div>
+  </div>
+  `
+};
+
+const DoctorDashboard = {
+  setup(){
+    const router = useRouter();
+    const session = computed(()=> store.doctorSession);
+    const upcoming = computed(()=>{
+      if(!session.value) return [];
+      return store.appointments
+        .filter(a=> a.doctorId === session.value.doctorId)
+        .sort((a,b)=> (new Date(a.date+'T'+a.time)) - (new Date(b.date+'T'+b.time)));
+    });
+    onMounted(()=> { if(!session.value) router.push('/doctor-login'); });
+    return { session, upcoming };
+  },
+  template: `
+  <div class="container py-4" v-if="session">
+    <h3 class="mb-3"><i class="bi bi-speedometer2 me-2"></i>Dashboard — {{ session.name }}</h3>
+    <div v-if="upcoming.length===0" class="alert alert-info">No upcoming appointments.</div>
+    <div class="table-responsive" v-else>
+      <table class="table align-middle">
+        <thead><tr><th>Patient</th><th>Contact</th><th>Date</th><th>Time</th></tr></thead>
+        <tbody>
+          <tr v-for="a in upcoming" :key="a.id">
+            <td>{{ a.patientName }}</td>
+            <td class="small">{{ a.phone }} · {{ a.email }}</td>
+            <td>{{ a.date }}</td>
+            <td>{{ a.time }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  `
+};
+
+/* -------------------- Router -------------------- */
+const routes = [
+  { path: '/', component: Home },
+  { path: '/doctors', component: Doctors },
+  { path: '/book/:id', component: Book },
+  { path: '/appointments', component: MyAppointments },
+  { path: '/contact', component: Contact },
+  { path: '/doctor-login', component: DoctorLogin },
+  { path: '/doctor-dashboard', component: DoctorDashboard },
+  { path: '/:pathMatch(.*)*', redirect: '/' }
+];
+const router = createRouter({ history: createWebHashHistory(), routes });
+
+/* -------------------- App Root -------------------- */
+const AppRoot = {
+  components: { NavBar },
+  template: `
+    <div>
+      <NavBar/>
+      <router-view/>
+      <footer class="mt-5 border-top">
+        <div class="container py-4 d-flex flex-wrap justify-content-between align-items-center">
+          <span class="text-muted">© DocBook</span>
+          <div class="d-flex gap-3 small">
+            <router-link to="/" class="link-secondary text-decoration-none">Home</router-link>
+            <router-link to="/doctors" class="link-secondary text-decoration-none">Doctors</router-link>
+            <router-link to="/appointments" class="link-secondary text-decoration-none">Appointments</router-link>
+            <router-link to="/contact" class="link-secondary text-decoration-none">Contact</router-link>
+          </div>
+        </div>
+      </footer>
+    </div>
+  `
+};
+
+/* -------------------- Boot -------------------- */
+const app = createApp(AppRoot);
+app.use(router);
+app.mount('#app');
+
+onMounted?.(()=>{ /* noop for global */ });
+
+/* Initialize Doctors & Theme */
+(function init(){
+  if(!store.doctors.length){
+    store.doctors = seedDoctors();
+  }
+  document.documentElement.setAttribute('data-bs-theme', store.theme);
+})();
+</script>
+</body>
+</html>
